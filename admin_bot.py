@@ -70,14 +70,6 @@ def build_caption(email, status, pending, confirmed, rejected):
 # ── Called by user bot webhook / Supabase trigger alternative:
 #    We poll for new pending receipts that have no admin_message_id yet.
 # ── Post new receipt to admin group ──────────────────────────────────────────
-async def post_pending_receipts(context: ContextTypes.DEFAULT_TYPE):
-    """Runs on a schedule — picks up any new receipts and posts them."""
-    rows = supabase.table("receipts") \
-        .select("*") \
-        .eq("status", "pending") \
-        .is_("admin_message_id", "null") \
-        .execute()
-
     for receipt in (rows.data or []):
         pending, confirmed, rejected = get_counts()
         caption = build_caption(receipt["email"], "pending", pending, confirmed, rejected)
@@ -235,14 +227,8 @@ def main():
 
     app = ApplicationBuilder().token(ADMIN_BOT_TOKEN).build()
 
-    # Poll for new receipts every 10 seconds
-    app.job_queue.run_repeating(post_pending_receipts, interval=10, first=5)
-
     app.add_handler(CallbackQueryHandler(handle_decision, pattern="^(confirm|reject):"))
     app.add_handler(CommandHandler("status", status_command))
 
     logger.info("Admin bot starting...")
     app.run_polling(drop_pending_updates=True)
-
-if __name__ == "__main__":
-    main()
