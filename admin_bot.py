@@ -16,12 +16,12 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # ── Environment variables ─────────────────────────────────────────────────────
-ADMIN_BOT_TOKEN  = os.environ["ADMIN_BOT_TOKEN"]
-USER_BOT_TOKEN   = os.environ["USER_BOT_TOKEN"]
-ADMIN_GROUP_ID   = int(os.environ["ADMIN_GROUP_ID"])
-SUPABASE_URL     = os.environ["SUPABASE_URL"]
+ADMIN_BOT_TOKEN      = os.environ["ADMIN_BOT_TOKEN"]
+USER_BOT_TOKEN       = os.environ["USER_BOT_TOKEN"]
+ADMIN_GROUP_ID       = int(os.environ["ADMIN_GROUP_ID"])
+SUPABASE_URL         = os.environ["SUPABASE_URL"]
 SUPABASE_SERVICE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
-WEB_APP_URL      = os.environ["WEB_APP_URL"]
+WEB_APP_URL          = os.environ["WEB_APP_URL"]
 
 # ── Clients ───────────────────────────────────────────────────────────────────
 supabase = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
@@ -46,7 +46,6 @@ def get_counts():
     return pending or 0, confirmed or 0, rejected or 0
 
 def pick_password():
-    """Grab one unused password from the pool and mark it used."""
     row = supabase.table("password_pool") \
         .select("id, password") \
         .eq("is_used", False) \
@@ -58,45 +57,6 @@ def pick_password():
     pw    = row.data[0]["password"]
     supabase.table("password_pool").update({"is_used": True}).eq("id", pw_id).execute()
     return pw
-
-def build_caption(email, status, pending, confirmed, rejected):
-    icon = {"pending": "🟡", "confirmed": "✅", "rejected": "❌"}.get(status, "❓")
-    return (
-        f"{icon} *{status.upper()}*\n"
-        f"📧 {email}\n\n"
-        f"📊 Queue — Pending: {pending} | Confirmed: {confirmed} | Rejected: {rejected}"
-    )
-
-# ── Called by user bot webhook / Supabase trigger alternative:
-#    We poll for new pending receipts that have no admin_message_id yet.
-# ── Post new receipt to admin group ──────────────────────────────────────────
-    for receipt in (rows.data or []):
-        pending, confirmed, rejected = get_counts()
-        caption = build_caption(receipt["email"], "pending", pending, confirmed, rejected)
-
-        keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Confirm", callback_data=f"confirm:{receipt['id']}"),
-            InlineKeyboardButton("❌ Reject",  callback_data=f"reject:{receipt['id']}"),
-        ]])
-
-        try:
-            msg = await context.bot.send_photo(
-                chat_id=ADMIN_GROUP_ID,
-                photo=receipt["telegram_file_id"],
-                caption=caption,
-                parse_mode="Markdown",
-                reply_markup=keyboard,
-            )
-            # Save the admin message ID so we can edit it later
-            supabase.table("receipts") \
-                .update({"admin_message_id": msg.message_id}) \
-                .eq("id", receipt["id"]) \
-                .execute()
-
-            logger.info(f"Posted receipt #{receipt['id']} to admin group")
-
-        except Exception as e:
-            logger.error(f"Failed to post receipt #{receipt['id']}: {e}")
 
 # ── Confirm / Reject button handler ──────────────────────────────────────────
 async def handle_decision(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -122,6 +82,8 @@ async def handle_decision(update: Update, context: ContextTypes.DEFAULT_TYPE):
     email   = receipt["email"]
     chat_id = receipt["telegram_chat_id"]
     user_bot = Bot(token=USER_BOT_TOKEN)
+
+    pending, confirmed, rejected = get_counts()
 
     if action == "confirm":
         password = pick_password()
@@ -169,7 +131,11 @@ async def handle_decision(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         # Update admin message caption
         pending, confirmed, rejected = get_counts()
-        new_caption = build_caption(email, "confirmed", pending, confirmed, rejected)
+        new_caption = (
+            f"✅ *CONFIRMED*\n"
+            f"📧 {email}\n\n"
+            f"📊 Queue — Pending: {pending} | Confirmed: {confirmed} | Rejected: {rejected}"
+        )
 
     else:  # reject
         supabase.table("receipts").update({
@@ -193,7 +159,11 @@ async def handle_decision(update: Update, context: ContextTypes.DEFAULT_TYPE):
             logger.error(f"Failed to notify buyer {chat_id}: {e}")
 
         pending, confirmed, rejected = get_counts()
-        new_caption = build_caption(email, "rejected", pending, confirmed, rejected)
+        new_caption = (
+            f"❌ *REJECTED*\n"
+            f"📧 {email}\n\n"
+            f"📊 Queue — Pending: {pending} | Confirmed: {confirmed} | Rejected: {rejected}"
+        )
 
     # Edit the admin group message caption (photo stays)
     try:
@@ -232,3 +202,6 @@ def main():
 
     logger.info("Admin bot starting...")
     app.run_polling(drop_pending_updates=True)
+
+if __name__ == "__main__":
+    main()
